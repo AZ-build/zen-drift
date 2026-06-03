@@ -515,7 +515,7 @@ canvas{display:block;position:fixed;top:0;left:0}#hint-launch,#hint-well,#hint-s
 <script>
 (function(){
 "use strict";
-var ORBIT_VERSION="0.10.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
+var ORBIT_VERSION="0.11.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
 var canvas=document.getElementById("c"),ctx=canvas.getContext("2d");
 var W=0,H=0,TS=0.05,GM=4.0; // base value
 var zoom=1.0,zoomTarget=1.0,_pinchDist0=0,_pinching=false;
@@ -2139,7 +2139,7 @@ document.addEventListener("visibilitychange",function(){
   }
 });
 window.addEventListener("pagehide",function(){paused=true;lastT=0;});
-window.addEventListener("pageshow",function(){var mo=document.getElementById('menu-overlay');if(!document.hidden&&(!mo||mo.style.display==='none')){paused=false;lastT=0;}});
+window.addEventListener("pageshow",function(){var mo=document.getElementById('menu-overlay');var io=document.getElementById('intro-overlay');if(!document.hidden&&(!mo||mo.style.display==='none')&&(!io||io.style.display==='none')){paused=false;lastT=0;}});
 
 
 /* === SCORING === */

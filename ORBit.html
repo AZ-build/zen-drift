@@ -515,7 +515,7 @@ canvas{display:block;position:fixed;top:0;left:0}#hint-launch,#hint-well,#hint-s
 <script>
 (function(){
 "use strict";
-var ORBIT_VERSION="0.8.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
+var ORBIT_VERSION="0.10.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
 var canvas=document.getElementById("c"),ctx=canvas.getContext("2d");
 var W=0,H=0,TS=0.05,GM=4.0; // base value
 var zoom=1.0,zoomTarget=1.0,_pinchDist0=0,_pinching=false;
@@ -1619,52 +1619,78 @@ function drawTrail(o){
   if(o.dead||o.trail.length<4)return;
   var tr=o.trail,len=tr.length;
   var ecc=o.eccSmooth!==undefined?o.eccSmooth:1;
-  // Show full stored trail — time expiry (1.25 × orbital period) is the real length limiter.
-  // Elliptical orbits show slightly less so their trail doesn't look weirdly long.
   var eccF=Math.max(0,1-ecc);
-  var visLen=Math.max(150,Math.floor(len*(0.96+0.04*eccF)));
-  var si=Math.max(0,len-visLen);
   var closeT=o.closeT!==undefined?o.closeT:0;
   var isCirc=!!o.isCircular;
-  // colour: grey→blue as orbit rounds out; pink when circular (persistent); cyan glow at closure
   var blendT=Math.max(0,Math.min(1,(0.90-ecc)/0.90));
   var _lw=o.isMoon?0.6:0.95;
   // fabric wave helper — displaces trail points with the space fabric ripples
-  // wAt returns wave height (-5..5); multiply by 4 to match how the grid uses h*5
   var _wS=4;
   ctx.lineCap="round";ctx.lineJoin="round";
+
+  // Trail length: short comet tail by default; full orbit reveals for 3s when stable, then fades back.
+  // Physics trail data (o.trail) is always kept at full TRAIL_LEN — only rendering is shortened.
+  var _shortLen=Math.min(len,80); // ~80 pts ≈ a brief comet tail
+  var _stableAge=(isCirc&&o._circActivatedDN)?(Date.now()-o._circActivatedDN):99999;
+  var _revealDur=3000; // full orbit visible for 3s after stable lock
+  var _fadeDur=600; // then shrinks to short tail over 600ms
+  var visLen;
+  if(isCirc&&_stableAge<_revealDur){
+    visLen=len; // full orbit reveal
+  } else if(isCirc&&_stableAge<_revealDur+_fadeDur){
+    var _ft=(_stableAge-_revealDur)/_fadeDur; // 0→1
+    visLen=Math.round(_shortLen+(len-_shortLen)*(1-_ft));
+  } else {
+    visLen=_shortLen; // short comet tail (stable or not)
+  }
+  var si=Math.max(0,len-visLen);
+
   if(isCirc){
-    // steady lavender — one brief brightness flash on connect, then calm
+    // Purple trail — full orbit for 3s on stable lock, then short purple comet tail
     var _flashAge=Date.now()-(o._circActivatedDN||0);
-    var _flashFrac=Math.max(0,1-_flashAge/500); // 500ms flash on connect
-    var _pp=0.38+_flashFrac*0.30; // 0.38 steady, briefly up to 0.68 on connect
+    var _flashFrac=Math.max(0,1-_flashAge/500); // 500ms brightness flash on connect
     ctx.save();
-    ctx.shadowColor="rgba(220,100,255,"+(0.25+_flashFrac*0.25)+")";ctx.shadowBlur=5+_flashFrac*6;
-    ctx.beginPath();
-    var _p0=tr[si];ctx.moveTo(_p0.x,_p0.y+wAt(_p0.x,_p0.y)*_wS);
-    for(var i=si+1;i<len;i++){
-      var p=tr[i];var _wy=wAt(p.x,p.y)*_wS;
-      if(i<len-1){
-        var pn=tr[i+1];var _wyn=wAt(pn.x,pn.y)*_wS;
-        ctx.quadraticCurveTo(p.x,p.y+_wy,(p.x+pn.x)*0.5,(p.y+_wy+pn.y+_wyn)*0.5);
-      } else {
-        ctx.lineTo(p.x,p.y+_wy);
+    ctx.shadowColor="rgba(200,80,255,"+(0.25+_flashFrac*0.25)+")";ctx.shadowBlur=5+_flashFrac*6;
+    if(_stableAge<_revealDur){
+      // Full smooth orbit arc in purple
+      var _pp=0.38+_flashFrac*0.30;
+      ctx.beginPath();
+      var _p0=tr[si];ctx.moveTo(_p0.x,_p0.y+wAt(_p0.x,_p0.y)*_wS);
+      for(var i=si+1;i<len;i++){
+        var p=tr[i];var _wy=wAt(p.x,p.y)*_wS;
+        if(i<len-1){
+          var pn=tr[i+1];var _wyn=wAt(pn.x,pn.y)*_wS;
+          ctx.quadraticCurveTo(p.x,p.y+_wy,(p.x+pn.x)*0.5,(p.y+_wy+pn.y+_wyn)*0.5);
+        } else {
+          ctx.lineTo(p.x,p.y+_wy);
+        }
+      }
+      ctx.strokeStyle="rgba(200,80,255,"+_pp+")";ctx.lineWidth=_lw+0.4;ctx.stroke();
+    } else {
+      // Short purple comet tail (fading in or steady)
+      for(var i=si+1;i<len;i++){
+        var frac=(i-si)/(len-si);
+        var a=frac*frac*(o.isMoon?0.32:0.50);
+        if(a<0.01)continue;
+        var _pa=tr[i-1],_pb=tr[i];
+        var _wya=wAt(_pa.x,_pa.y)*_wS,_wyb=wAt(_pb.x,_pb.y)*_wS;
+        ctx.strokeStyle="rgba(200,80,255,"+Math.min(0.78,a)+")";
+        ctx.lineWidth=_lw;
+        ctx.beginPath();ctx.moveTo(_pa.x,_pa.y+_wya);ctx.lineTo(_pb.x,_pb.y+_wyb);ctx.stroke();
       }
     }
-    ctx.strokeStyle="rgba(220,110,255,"+_pp+")";ctx.lineWidth=_lw+0.4;ctx.stroke();
     ctx.shadowBlur=0;ctx.restore();
   } else {
-    // grey → blue as ecc improves, nudge toward cyan as closure approaches
+    // Non-stable: short grey→blue comet tail only
     var _cr=~~(200-120*blendT);
     var _cg=~~(215-45*blendT+closeT*55);
     var _cb=~~(230+25*blendT);
-    // tail glow pulse — brightens as closure nears, shows the dog catching its tail
+    // tail glow pulse — brightens as closure nears
     var _tailGlow=closeT>0.35?(closeT-0.35)/0.65:0;
     for(var i=si+1;i<len;i++){
       var frac=(i-si)/(len-si);
-      // frac=0 is oldest (tail), frac=1 is newest (head near planet)
       var tailBoost=_tailGlow*(1-frac)*(1-frac)*0.6;
-      var a=frac*frac*(o.isMoon?0.32:0.50)+tailBoost; // lighter than before
+      var a=frac*frac*(o.isMoon?0.32:0.50)+tailBoost;
       if(a<0.01)continue;
       var _pa=tr[i-1],_pb=tr[i];
       var _wya=wAt(_pa.x,_pa.y)*_wS,_wyb=wAt(_pb.x,_pb.y)*_wS;

@@ -14,6 +14,7 @@
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;overflow:hidden;background:#030308;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+:root{--sat:env(safe-area-inset-top,0px)}
 canvas{display:block;position:fixed;top:0;left:0}#hint-launch,#hint-well,#hint-sun{position:static;top:auto;left:auto}
 
 
@@ -515,9 +516,12 @@ canvas{display:block;position:fixed;top:0;left:0}#hint-launch,#hint-well,#hint-s
 <script>
 (function(){
 "use strict";
-var ORBIT_VERSION="0.11.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
+var ORBIT_VERSION="0.12.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
 var canvas=document.getElementById("c"),ctx=canvas.getContext("2d");
 var W=0,H=0,TS=0.05,GM=4.0; // base value
+// safe-area top inset for iOS notch/Dynamic Island — read once, updated on resize
+var _safeTop=0;
+function _readSafeTop(){var v=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||0;_safeTop=isNaN(v)?0:v;}
 var zoom=1.0,zoomTarget=1.0,_pinchDist0=0,_pinching=false;
 var scrShake={mag:0,x:0,y:0};
 var camX=0,camY=0,camHoming=false;
@@ -2120,7 +2124,7 @@ canvas.addEventListener("wheel",function(e){
 // double-tap handled inside onU to avoid dual-listener conflicts
 var _lastTap=0;
 
-function resize(){W=window.innerWidth;H=window.innerHeight;sun.homeX=W/2;sun.homeY=H/2;canvas.width=W;canvas.height=H;canvas.style.width=W+"px";canvas.style.height=H+"px";CAM_MAX_X=Math.max(120,BND_R-W/2+100);CAM_MAX_Y=Math.max(120,BND_R-H/2+100);initW();if(stars.length===0)initStars();if(nebulae.length===0)initNebula();if(galaxies.length===0)initGalaxies();launcher.x=W/2;launcher.y=Math.round(H*0.75);if(orbs.length===0){sun.x=W/2;sun.y=H/2;initOrbs();queueNext();}}
+function resize(){W=window.innerWidth;H=window.innerHeight;_readSafeTop();sun.homeX=W/2;sun.homeY=H/2;canvas.width=W;canvas.height=H;canvas.style.width=W+"px";canvas.style.height=H+"px";CAM_MAX_X=Math.max(120,BND_R-W/2+100);CAM_MAX_Y=Math.max(120,BND_R-H/2+100);initW();if(stars.length===0)initStars();if(nebulae.length===0)initNebula();if(galaxies.length===0)initGalaxies();launcher.x=W/2;launcher.y=Math.round(H*0.75);if(orbs.length===0){sun.x=W/2;sun.y=H/2;initOrbs();queueNext();}}
 window.addEventListener("resize",resize);
 // Folding phones fire visualViewport resize when unfolding — regular resize may not catch it
 if(window.visualViewport)window.visualViewport.addEventListener("resize",resize);
@@ -2215,7 +2219,7 @@ function drawScore(t){
   if(chillMode){
     ctx.save();ctx.font="11px system-ui,sans-serif";ctx.textAlign="left";
     ctx.fillStyle="rgba(100,220,255,0.4)";ctx.textBaseline="top";
-    ctx.fillText("🌊  chill mode",16,22);ctx.restore();return;
+    ctx.fillText("🌊  chill mode",16,22+_safeTop);ctx.restore();return;
   }
   var n=liveOrbCount();
   var ns=stableOrbCount(); // stable (blue/green) orbs
@@ -2227,10 +2231,12 @@ function drawScore(t){
   ctx.save();
   ctx.textAlign="left";ctx.textBaseline="top";
 
-  var px=16,py=20;
+  // offset top by safe-area inset so HUD clears iOS notch / Dynamic Island
+  var px=16,py=20+_safeTop;
 
-  // --- SCORE NUMBER ---
-  var scoreStr=(score<0?"-":"")+Math.abs(score);
+  // --- SCORE NUMBER (comma-formatted) ---
+  var absScore=Math.abs(score);
+  var scoreStr=(score<0?"-":"")+absScore.toLocaleString();
   var scoreColor=isNeg?"rgba(240,80,80,0.92)":"rgba(255,255,255,0.88)";
   if(scorePenalty>0){scorePenalty-=0.016;scoreColor="rgba(255,50,50,1)";}
   ctx.font="bold 30px system-ui,sans-serif";
@@ -2250,21 +2256,17 @@ function drawScore(t){
     ctx.restore();
   }
 
-  // --- +net POP ANIMATION (floats up from score number) ---
+  // --- +POINTS POP (floats up from score — shows total points added, no ×mult suffix) ---
   if(scorePop>0){
     scorePopY+=0.04;
     var popAlpha=Math.max(0,1-scorePopY*0.7);
     ctx.textBaseline="middle";
     ctx.textAlign="left";
-    if(scorePopMult>1){
-      ctx.font="bold 13px system-ui,sans-serif";
-      ctx.fillStyle="rgba(200,80,255,"+popAlpha+")";
-      ctx.fillText("+"+scorePop+" \xd7"+scorePopMult,px,py-2-scorePopY*22);
-    } else {
-      ctx.font="bold 13px system-ui,sans-serif";
-      ctx.fillStyle="rgba(100,220,255,"+popAlpha+")";
-      ctx.fillText("+"+scorePop,px,py-2-scorePopY*22);
-    }
+    ctx.font="bold 13px system-ui,sans-serif";
+    // purple if multiplier was active, blue otherwise — still just shows the total
+    var popColor=scorePopMult>1?"rgba(200,80,255,":"rgba(100,220,255,";
+    ctx.fillStyle=popColor+popAlpha+")";
+    ctx.fillText("+"+scorePop.toLocaleString(),px,py-2-scorePopY*22);
     if(popAlpha<=0){scorePop=0;scorePopY=0;scorePopMult=1;}
   }
 
@@ -2288,100 +2290,30 @@ function drawScore(t){
     ctx.beginPath();ctx.roundRect(barX,barY,barW,barH,2);ctx.fill();
   }
 
-  // stacked multiplier — right of bar, centred vertically
+  // --- PLANET COUNT + STABLE MULTIPLIER (right of bar) ---
   ctx.textBaseline="middle";
   var multX=barX+barW+8;
-  var unstable=n-ns;
-  var ROW_H=13; // fixed row height
-  var ICON_R=4; // fixed icon radius — no size animation
+  var barMid=barY+barH/2;
 
   if(isWaiting){
     ctx.font="11px system-ui,sans-serif";
     ctx.fillStyle="rgba(255,200,80,0.45)";
-    ctx.fillText("+"+(3-n)+" more",multX,barY+barH/2);
+    ctx.fillText("+"+(3-n)+" more",multX,barMid);
   } else {
-    // color ramp for stable count
-    var tiers=[[100,200,255],[60,220,200],[80,220,100],[255,210,60],[255,140,40],[255,60,80],[220,60,255],[100,140,255]];
-    var rainbowMode=ns>=30;
-    var mc;
-    if(rainbowMode){
-      var hueSpd=ns>=50?0.003:0.0015;var hue=(t*hueSpd)%360;
-      mc=[Math.sin(hue*Math.PI/180)*127+128,Math.sin((hue+120)*Math.PI/180)*127+128,Math.sin((hue+240)*Math.PI/180)*127+128];
-    } else {
-      var stepsPerTier=3;
-      var tierIdx=Math.min(tiers.length-2,Math.floor((Math.max(0,ns-3))/stepsPerTier));
-      var tierFrac=((Math.max(0,ns-3))/stepsPerTier)-Math.floor((Math.max(0,ns-3))/stepsPerTier);
-      var c1=tiers[tierIdx],c2=tiers[Math.min(tiers.length-1,tierIdx+1)];
-      mc=[c1[0]+(c2[0]-c1[0])*tierFrac,c1[1]+(c2[1]-c1[1])*tierFrac,c1[2]+(c2[2]-c1[2])*tierFrac];
-    }
-    // pulse only affects COLOR alpha and glow — not size or position
-    var pulseSpd=0.002+Math.min(0.012,ns*0.0004);
-    var pulseMag=Math.min(0.4,0.05+ns*0.01);
-    var pulse=1+Math.sin(t*pulseSpd)*pulseMag;
-    if(ns>=20)pulse+=Math.sin(t*pulseSpd*2.3+1.2)*(pulseMag*0.3);
-    if(ns>=40)pulse+=Math.sin(t*pulseSpd*3.7+2.5)*(pulseMag*0.2);
-    pulse=Math.max(0.3,pulse);
-    var baseAlpha=Math.min(1.0,0.5+ns*0.025);
+    // Total planet count — simple fixed soft-blue, no color ramp
+    ctx.font="bold 12px system-ui,sans-serif";
+    ctx.fillStyle="rgba(180,220,255,0.75)";
+    var countLabel=n+" planet"+(n===1?"":"s");
+    var countW=ctx.measureText(countLabel).width;
+    ctx.fillText(countLabel,multX,barMid);
 
-    // vertical centering: if red row exists, shift blue up by half row height
-    var totalRows=unstable>0?2:1;
-    var blockH=(totalRows-1)*ROW_H;
-    var barMid=barY+barH/2;
-    var rowAy=barMid-blockH/2;
-    var rowBy=rowAy+ROW_H;
-
-    // font scales with count but stays modest
-    var fontSize=Math.min(15,11+ns*0.12);
-    ctx.font="bold "+~~fontSize+"px system-ui,sans-serif";
-
-    // glow on text only (not icon)
-    var glowBlur=Math.min(14,Math.max(0,(ns-5)*0.9))*pulse;
-    if(glowBlur>0.5){ctx.shadowColor="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+",0.85)";ctx.shadowBlur=glowBlur;}
-    if(ns>=50){
-      ctx.fillStyle="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+",0.2)";
-      ctx.fillText("+"+ns,multX+1,rowAy+1);
-    }
-    ctx.fillStyle="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+","+(Math.min(1,baseAlpha*pulse))+")";
-    ctx.fillText("+"+ns,multX,rowAy);
-    ctx.shadowBlur=0;ctx.shadowColor="transparent";
-
-    // blue orb icon — fixed size, fixed position, no orbit
-    var bTxtW=ctx.measureText("+"+ns).width;
-    var bIconX=multX+bTxtW+ICON_R+3;
-    ctx.strokeStyle="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+","+(Math.min(0.9,0.45+ns*0.02))+")";
-    ctx.lineWidth=1;
-    if(glowBlur>0.5){ctx.shadowColor="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+",0.4)";ctx.shadowBlur=glowBlur*0.4;}
-    ctx.beginPath();ctx.arc(bIconX,rowAy,ICON_R,0,6.28);ctx.stroke();
-    ctx.fillStyle="rgba("+~~mc[0]+","+~~mc[1]+","+~~mc[2]+",0.18)";
-    ctx.beginPath();ctx.arc(bIconX,rowAy,ICON_R,0,6.28);ctx.fill();
-    ctx.shadowBlur=0;ctx.shadowColor="transparent";
-
-    // red row — right-aligned so icon stacks under blue icon
-    if(unstable>0){
-      ctx.font="bold "+~~fontSize+"px system-ui,sans-serif";
-      // right-align: measure number, then place so its right edge = bIconX - ICON_R - 3
-      var rTxtW=ctx.measureText(String(unstable)).width;
-      var rNumX=bIconX-ICON_R-3-rTxtW; // right edge of number aligns with left edge of icon gap
-      ctx.fillStyle="rgba(255,90,50,0.75)";
-      ctx.fillText(unstable,rNumX,rowBy);
-      // icon at exactly same x as blue icon
-      ctx.strokeStyle="rgba(255,80,40,0.6)";ctx.lineWidth=1;
-      ctx.beginPath();ctx.arc(bIconX,rowBy,ICON_R,0,6.28);ctx.stroke();
-      ctx.fillStyle="rgba(255,60,20,0.14)";
-      ctx.beginPath();ctx.arc(bIconX,rowBy,ICON_R,0,6.28);ctx.fill();
-      ctx.fillStyle="rgba(255,110,70,0.45)";
-      ctx.beginPath();ctx.arc(bIconX,rowBy,1.5,0,6.28);ctx.fill();
-    }
-    // ×N multiplier badge — right of orbit counter
-    var _liveCirc2=circularOrbCount();
-    if(_liveCirc2>0){
-      var _lm2=_liveCirc2*10;
-      var _bp2=0.7+Math.sin(Date.now()*0.003)*0.3;
-      var _mx2=bIconX+ICON_R+10;
-      ctx.font="bold 11px system-ui,sans-serif";ctx.textBaseline="middle";ctx.textAlign="left";
-      ctx.fillStyle="rgba(200,80,255,"+_bp2+")";
-      ctx.shadowColor="rgba(200,80,255,0.55)";ctx.shadowBlur=6;
-      ctx.fillText("\xd7"+_lm2,_mx2,rowAy);
+    // Stable orbit count shown as ×N multiplier — purple, only when > 0
+    if(ns>0){
+      var _sp=0.7+Math.sin(t*0.003)*0.3;
+      ctx.font="bold 11px system-ui,sans-serif";
+      ctx.fillStyle="rgba(200,80,255,"+_sp+")";
+      ctx.shadowColor="rgba(200,80,255,0.5)";ctx.shadowBlur=5;
+      ctx.fillText("\xd7"+ns,multX+countW+5,barMid);
       ctx.shadowBlur=0;ctx.shadowColor="transparent";
     }
   }
@@ -2688,7 +2620,7 @@ function renderScoreRows(scores){
     return '<div style="display:flex;align-items:center;gap:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:10px 14px;">'
       +'<div style="font-size:16px;width:24px;text-align:center;">'+medal+'</div>'
       +'<div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:600;color:rgba(255,255,255,0.78);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escHtml(s.name)+'</div>'+date+'</div>'
-      +'<div style="font-size:18px;font-weight:700;font-family:monospace;color:'+col+';">'+s.score+'</div>'
+      +'<div style="font-size:18px;font-weight:700;font-family:monospace;color:'+col+';">'+s.score.toLocaleString()+'</div>'
       +'</div>';
   }).join('');
 }
@@ -2736,7 +2668,7 @@ function endGame(){
   document.getElementById('menu-overlay').style.display='none';
   var overlay=document.getElementById('endgame-overlay');
   overlay.style.display='flex';
-  document.getElementById('endgame-score').textContent=score;
+  document.getElementById('endgame-score').textContent=score.toLocaleString();
   document.getElementById('endgame-score').style.color=score<0?'rgba(255,100,80,0.9)':'white';
   var lastName=localStorage.getItem(NAME_KEY)||'';
   var inp=document.getElementById('name-input');
@@ -3009,7 +2941,7 @@ if(blackHole.active&&blackHole.t>1000){
   ctx.fillText('GAME OVER',W/2,H*0.38);ctx.shadowBlur=0;
   ctx.font='bold '+~~(W*0.06)+'px system-ui,sans-serif';
   ctx.fillStyle='rgba(255,255,255,0.8)';
-  ctx.fillText(score,W/2,H*0.38+~~(W*0.12));
+  ctx.fillText(score.toLocaleString(),W/2,H*0.38+~~(W*0.12));
   ctx.restore();
 }}
 resize();requestAnimationFrame(frame);

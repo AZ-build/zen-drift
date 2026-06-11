@@ -516,7 +516,7 @@ canvas{display:block;position:fixed;top:0;left:0}#hint-launch,#hint-well,#hint-s
 <script>
 (function(){
 "use strict";
-var ORBIT_VERSION="0.12.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
+var ORBIT_VERSION="0.14.0"; // Dispatch bumps this on every session. Format: major.session.hotfix
 var canvas=document.getElementById("c"),ctx=canvas.getContext("2d");
 var W=0,H=0,TS=0.05,GM=4.0; // base value
 // safe-area top inset for iOS notch/Dynamic Island — read once, updated on resize
@@ -557,13 +557,22 @@ function gWarp(px,py){var dx=sun.x-px,dy=sun.y-py,d=Math.sqrt(dx*dx+dy*dy);if(d<
   var s=14000*bhAmp/(d*d+200),wx=dx/d*s,wy=dy/d*s;if(well.depth>0.01){var fdx=well.x-px,fdy=well.y-py,fd=Math.sqrt(fdx*fdx+fdy*fdy);if(fd<15)fd=15;if(fd<200){var fs=(600+well.depth*well.depth*8000)/(fd*fd+80);wx+=fdx/fd*fs*well.depth;wy+=fdy/fd*fs*well.depth;}}return{x:wx,y:wy};}
 function drawGrid(t){
   var sp=20; // slightly tighter grid
+  var _samp=10; // field sampling step along each line (was 6) — coarser = cheaper
 
-  // ── GRID BOUNDS — centered on sun, based on BND_R so they cover the full
-  // game world regardless of screen aspect ratio. W/H-relative bounds left
-  // portrait phones with a narrow horizontal range and invisible edges.
+  // ── GRID BOUNDS — fabric extends across the whole world (sun ± _gR), but we
+  // only DRAW the part that's actually on screen. Clipping to the visible
+  // viewport is the single biggest grid speedup, especially when zoomed in.
   var _gR=Math.round(BND_R*1.15+100); // just outside the boundary circle
-  var gMinX=Math.round(sun.x-_gR),gMaxX=Math.round(sun.x+_gR);
-  var gMinY=Math.round(sun.y-_gR),gMaxY=Math.round(sun.y+_gR);
+  var _fMinX=sun.x-_gR,_fMaxX=sun.x+_gR,_fMinY=sun.y-_gR,_fMaxY=sun.y+_gR;
+  // visible world bounds = inverse of the camera transform applied in frame()
+  var _z=zoom||1,_mg=sp*2;
+  var _vMinX=W/2-(W/2-camX)/_z-_mg,_vMaxX=W/2+(W/2+camX)/_z+_mg;
+  var _vMinY=H/2-(H/2-camY)/_z-_mg,_vMaxY=H/2+(H/2+camY)/_z+_mg;
+  var gMinX=Math.max(_fMinX,_vMinX),gMaxX=Math.min(_fMaxX,_vMaxX);
+  var gMinY=Math.max(_fMinY,_vMinY),gMaxY=Math.min(_fMaxY,_vMaxY);
+  // snap line origins to the grid phase so lines stay at stable world positions while panning
+  gMinX=Math.floor(gMinX/sp)*sp;gMinY=Math.floor(gMinY/sp)*sp;
+  gMaxX=Math.ceil(gMaxX);gMaxY=Math.ceil(gMaxY);
 
   // ── SUN PROXIMITY REFERENCE — use BND_R so falloff is world-size aware,
   // not screen-size dependent. Old max(W,H)*0.42 gave sP=0 at screen edges
@@ -573,7 +582,7 @@ function drawGrid(t){
   // ── HORIZONTAL LINES ──
   for(var py=gMinY;py<gMaxY;py+=sp){
     ctx.beginPath();var s=false,wA=0,totalWarp=0;
-    for(var px=gMinX;px<gMaxX;px+=6){
+    for(var px=gMinX;px<gMaxX;px+=_samp){
       var h=wAt(px,py),g=gWarp(px,py);
       wA=Math.max(wA,Math.abs(h));
       totalWarp+=Math.sqrt(g.x*g.x+g.y*g.y);
@@ -602,7 +611,7 @@ function drawGrid(t){
   // ── VERTICAL LINES ──
   for(var px=gMinX;px<gMaxX;px+=sp){
     ctx.beginPath();var s=false,wA=0,totalWarp=0;
-    for(var py2=gMinY;py2<gMaxY;py2+=6){
+    for(var py2=gMinY;py2<gMaxY;py2+=_samp){
       var h=wAt(px,py2),g=gWarp(px,py2);
       wA=Math.max(wA,Math.abs(h));
       totalWarp+=Math.sqrt(g.x*g.x+g.y*g.y);
@@ -1387,9 +1396,12 @@ function initOrbs(){
 }
 function makeOrb(x,y,vx,vy,r,im,pt){return{x:x,y:y,vx:vx,vy:vy,r:r,baseR:r,mass:r*r*r*0.0005,angle:Math.random()*6.28,spin:im?0.001:(Math.random()<0.12?-1:1)*(0.001+Math.random()*0.002),glow:0,squishX:0,squishY:0,squishVX:0,squishVY:0,trail:[],isMoon:im,dead:false,respawnTimer:0,instability:0,eccSmooth:1,isCircular:false,ptype:PTYPES[pt],craterSeeds:[Math.random()*6.28,Math.random()*6.28,Math.random()*6.28,Math.random()*6.28],ringTilt:0.15+Math.random()*0.25,axialTilt:im?0:(Math.random()<0.15?1.2+Math.random()*0.35:Math.random()*0.35),colorVar:im?[0,0,0]:[(Math.random()-0.5)*30,(Math.random()-0.5)*25,(Math.random()-0.5)*25],idleTime:Math.random()*3000,suctioning:false,suctionT:0,_leaderCache:null,_leaderFrame:-99,_trailAcc:0,_orbPSmooth:undefined,_circLatch:0,_circActivatedDN:0};}
 function respawnOrb(o){var sa=Math.min(W,H),d=sa*(0.1+Math.random()*0.3)+35,ang=Math.random()*6.28,v=orbV(o.baseR,d);o.x=sun.x+Math.cos(ang)*d;o.y=sun.y+Math.sin(ang)*d;o.vx=-Math.sin(ang)*v;o.vy=Math.cos(ang)*v;o.dead=false;o.respawnTimer=0;o.glow=0.5;o.trail=[];o.instability=0;o.suctioning=false;o.suctionT=0;o.r=o.baseR;}
-function updateOrb(o,dt){if(o.dead)return;o.angle+=o.spin*dt;var dx=sun.x-o.x,dy=sun.y-o.y,dd=Math.sqrt(dx*dx+dy*dy);// 4 sub-steps for accurate orbital integration (no force cap)
-var subDt=dt/4;
-for(var _s=0;_s<4;_s++){
+function updateOrb(o,dt){if(o.dead)return;o.angle+=o.spin*dt;var dx=sun.x-o.x,dy=sun.y-o.y,dd=Math.sqrt(dx*dx+dy*dy);
+// adaptive sub-steps: ~10ms each for accurate orbital integration (no force cap)
+// dt can reach 120ms on slow frames — substep count scales so accuracy never drops
+var _nSub=dt>40?Math.ceil(dt/10):4;
+var subDt=dt/_nSub;
+for(var _s=0;_s<_nSub;_s++){
   var _dx=sun.x-o.x,_dy=sun.y-o.y,_dd=Math.sqrt(_dx*_dx+_dy*_dy);
   if(_dd<sun.r*0.5)break;
   var _f=getGM()/(_dd*_dd); // no cap — real Kepler
@@ -1480,13 +1492,23 @@ if(o._leaderPts&&o._leaderPts.length>10&&o.trail.length>=20&&_trailAge>=_ageGate
   var _lStep=Math.max(1,Math.floor((_lpts.length-8)/50));
   var _trEnd=Math.floor(o.trail.length*0.75);
   var _trStep=Math.max(1,Math.floor(_trEnd/250));
+  // Precompute wave-adjusted trail points ONCE (was recomputed inside the inner
+  // loop — up to 50x redundant wAt calls per trail point per planet per frame).
+  // Reused arrays avoid per-frame allocation.
+  var _tax=o._tax||(o._tax=[]);
+  var _tay=o._tay||(o._tay=[]);
+  var _tn=0;
+  for(var _ti=0;_ti<_trEnd;_ti+=_trStep){
+    var _tp=o.trail[_ti];
+    _tax[_tn]=_tp.x;
+    _tay[_tn]=_tp.y+wAt(_tp.x,_tp.y)*_wDet;
+    _tn++;
+  }
   var _found=false;
   for(var _li=8;_li<_lpts.length&&!_found;_li+=_lStep){
     var _lp=_lpts[_li];
-    for(var _ti=0;_ti<_trEnd&&!_found;_ti+=_trStep){
-      var _tp=o.trail[_ti];
-      var _tpyAdj=_tp.y+wAt(_tp.x,_tp.y)*_wDet; // match visual displacement
-      var _dx2=_lp.x-_tp.x,_dy2=_lp.y-_tpyAdj;
+    for(var _tj=0;_tj<_tn&&!_found;_tj++){
+      var _dx2=_lp.x-_tax[_tj],_dy2=_lp.y-_tay[_tj];
       if(_dx2*_dx2+_dy2*_dy2<_touchR2){_closeT=1;_found=true;}
     }
   }
@@ -1542,8 +1564,10 @@ if(spd>0.05)disturb(o.x,o.y,spd*0.04);}
 
 function drawLeaderLine(o){
   if(o.dead||o.suctioning)return;
-  // Rebuild simulation every 8 frames — detects if path actually hits the sun
-  if(!o._leaderPts||_frameN%8===0){
+  // Rebuild simulation periodically — staggered per planet so they don't all
+  // recompute on the same frame (which caused a periodic hitch with many orbits).
+  if(o._ldrPhase===undefined)o._ldrPhase=~~(Math.random()*10);
+  if(!o._leaderPts||(_frameN+o._ldrPhase)%10===0){
     var x=o.x,y=o.y,vx=o.vx,vy=o.vy;
     var pts=[{x:x,y:y}];
     var hit=false,oob=false;
@@ -1551,7 +1575,7 @@ function drawLeaderLine(o){
     var _ol=Math.sqrt((o.x-sun.x)*(o.x-sun.x)+(o.y-sun.y)*(o.y-sun.y));
     var _spd=Math.max(0.05,Math.sqrt(o.vx*o.vx+o.vy*o.vy));
     var _orbitSteps=Math.ceil(2*3.14159*_ol/(_spd*16.67*TS*2));
-    var _ldrN=(o.eccSmooth<0.65)?Math.min(500,Math.max(110,_orbitSteps)):110;
+    var _ldrN=(o.eccSmooth<0.65)?Math.min(360,Math.max(110,_orbitSteps)):110;
     for(var i=0;i<_ldrN;i++){
       for(var s=0;s<2;s++){
         var dx2=sun.x-x,dy2=sun.y-y,d2=Math.sqrt(dx2*dx2+dy2*dy2);
@@ -1619,6 +1643,34 @@ function drawLeaderLine(o){
   ctx.restore();
 }
 
+// Batched comet-tail renderer — draws the tail as ~8 alpha-bucketed strokes
+// instead of one stroke per segment (was up to 80 strokes per planet, each
+// paying full shadow/glow cost). Reused arrays avoid per-frame allocation.
+var _ttAX=[],_ttAY=[];
+function strokeTailBatch(tr,si,len,wS,cR,cG,cB,kA,tailGlow,lw){
+  var n=len-si;
+  if(n<2)return;
+  for(var j=0;j<n;j++){
+    var p=tr[si+j];
+    _ttAX[j]=p.x;
+    _ttAY[j]=p.y+wAt(p.x,p.y)*wS;
+  }
+  var NB=n>24?8:3;
+  ctx.lineWidth=lw;
+  for(var b=0;b<NB;b++){
+    var j0=1+~~(b*(n-1)/NB),j1=1+~~((b+1)*(n-1)/NB);
+    if(j1<=j0)continue;
+    var fm=((j0+j1-1)*0.5)/(n-1);
+    var a=fm*fm*kA;
+    if(tailGlow>0){a+=tailGlow*(1-fm)*(1-fm)*0.6;}
+    if(a<0.01)continue;
+    ctx.strokeStyle="rgba("+cR+","+cG+","+cB+","+Math.min(0.78,a)+")";
+    ctx.beginPath();
+    ctx.moveTo(_ttAX[j0-1],_ttAY[j0-1]);
+    for(var j=j0;j<j1;j++){ctx.lineTo(_ttAX[j],_ttAY[j]);}
+    ctx.stroke();
+  }
+}
 function drawTrail(o){
   if(o.dead||o.trail.length<4)return;
   var tr=o.trail,len=tr.length;
@@ -1671,17 +1723,8 @@ function drawTrail(o){
       }
       ctx.strokeStyle="rgba(200,80,255,"+_pp+")";ctx.lineWidth=_lw+0.4;ctx.stroke();
     } else {
-      // Short purple comet tail (fading in or steady)
-      for(var i=si+1;i<len;i++){
-        var frac=(i-si)/(len-si);
-        var a=frac*frac*(o.isMoon?0.32:0.50);
-        if(a<0.01)continue;
-        var _pa=tr[i-1],_pb=tr[i];
-        var _wya=wAt(_pa.x,_pa.y)*_wS,_wyb=wAt(_pb.x,_pb.y)*_wS;
-        ctx.strokeStyle="rgba(200,80,255,"+Math.min(0.78,a)+")";
-        ctx.lineWidth=_lw;
-        ctx.beginPath();ctx.moveTo(_pa.x,_pa.y+_wya);ctx.lineTo(_pb.x,_pb.y+_wyb);ctx.stroke();
-      }
+      // Short purple comet tail (fading in or steady) — batched strokes
+      strokeTailBatch(tr,si,len,_wS,200,80,255,(o.isMoon?0.32:0.50),0,_lw);
     }
     ctx.shadowBlur=0;ctx.restore();
   } else {
@@ -1691,17 +1734,7 @@ function drawTrail(o){
     var _cb=~~(230+25*blendT);
     // tail glow pulse — brightens as closure nears
     var _tailGlow=closeT>0.35?(closeT-0.35)/0.65:0;
-    for(var i=si+1;i<len;i++){
-      var frac=(i-si)/(len-si);
-      var tailBoost=_tailGlow*(1-frac)*(1-frac)*0.6;
-      var a=frac*frac*(o.isMoon?0.32:0.50)+tailBoost;
-      if(a<0.01)continue;
-      var _pa=tr[i-1],_pb=tr[i];
-      var _wya=wAt(_pa.x,_pa.y)*_wS,_wyb=wAt(_pb.x,_pb.y)*_wS;
-      ctx.strokeStyle="rgba("+_cr+","+_cg+","+_cb+","+Math.min(0.78,a)+")";
-      ctx.lineWidth=_lw;
-      ctx.beginPath();ctx.moveTo(_pa.x,_pa.y+_wya);ctx.lineTo(_pb.x,_pb.y+_wyb);ctx.stroke();
-    }
+    strokeTailBatch(tr,si,len,_wS,_cr,_cg,_cb,(o.isMoon?0.32:0.50),_tailGlow,_lw);
     // tail tip glow — small dot at trail[si] when closure is near
     if(_tailGlow>0.2&&si<len){
       var _tg=_tailGlow*0.7;
@@ -1714,6 +1747,103 @@ function drawTrail(o){
     }
   }
   ctx.lineCap="butt";ctx.lineJoin="miter";
+}
+// ── PLANET SPRITE BAKE ──
+// Pre-renders a planet's static surface details (craters, bands, clouds,
+// glow patches, lava cracks, limb darkening) into an offscreen canvas ONCE
+// at first draw. The main loop then draws one cached image per planet
+// instead of rebuilding ~8 gradients + fills every frame. Dynamic lighting
+// (base gradient, specular, terminator) stays live in drawOrb.
+function bakePlanetSprite(o){
+  var pt=o.ptype,R=o.baseR,SS=3;
+  var S=Math.ceil(R*2*SS)+6;
+  var cnv=document.createElement("canvas");
+  cnv.width=S;cnv.height=S;
+  var c2=cnv.getContext("2d");
+  c2.translate(S/2,S/2);c2.scale(SS,SS);
+  c2.beginPath();c2.arc(0,0,R,0,6.2832);c2.clip();
+  var cv=o.colorVar||[0,0,0];
+  var base=[~~Math.max(0,Math.min(255,pt.base[0]+cv[0])),~~Math.max(0,Math.min(255,pt.base[1]+cv[1])),~~Math.max(0,Math.min(255,pt.base[2]+cv[2]))];
+  var dark=[~~Math.max(0,Math.min(255,pt.dark[0]+cv[0]*0.6)),~~Math.max(0,Math.min(255,pt.dark[1]+cv[1]*0.6)),~~Math.max(0,Math.min(255,pt.dark[2]+cv[2]*0.6))];
+  var hi=[~~Math.max(0,Math.min(255,pt.hi[0]+cv[0]*0.4)),~~Math.max(0,Math.min(255,pt.hi[1]+cv[1]*0.4)),~~Math.max(0,Math.min(255,pt.hi[2]+cv[2]*0.4))];
+  var r=R;
+  if(pt.name==="rocky"||pt.name==="ice"){
+    for(var ci=0;ci<4;ci++){
+      var ca=o.craterSeeds[ci];
+      var cr=r*(0.08+ci*0.06);
+      var cx2=Math.cos(ca)*r*0.4,cy2=Math.sin(ca)*r*0.35;
+      c2.fillStyle="rgba("+dark[0]+","+dark[1]+","+dark[2]+",0.35)";
+      c2.beginPath();c2.arc(cx2,cy2,cr,0,6.28);c2.fill();
+      c2.fillStyle="rgba("+hi[0]+","+hi[1]+","+hi[2]+",0.12)";
+      c2.beginPath();c2.arc(cx2-cr*0.25,cy2-cr*0.25,cr*0.45,0,6.28);c2.fill();
+    }
+  }
+  if(pt.bands>0){
+    c2.save();c2.rotate(o.axialTilt||0);
+    for(var b=0;b<pt.bands;b++){
+      var by2=(b/(pt.bands)-0.5)*r*1.6;
+      var bh=r*(0.13+Math.sin(b)*0.04);
+      var bAlpha=0.18*(b%2===0?1:0.6);
+      c2.fillStyle="rgba("+dark[0]+","+dark[1]+","+dark[2]+","+bAlpha+")";
+      c2.fillRect(-r,by2-bh/2,r*2,bh);
+      c2.fillStyle="rgba("+hi[0]+","+hi[1]+","+hi[2]+","+(bAlpha*0.4)+")";
+      c2.fillRect(-r,by2-bh*0.15,r*2,bh*0.3);
+    }
+    c2.restore();
+    if(pt.name==="gas"){
+      var gs=c2.createRadialGradient(r*0.2,r*0.1,0,r*0.2,r*0.1,r*0.28);
+      gs.addColorStop(0,"rgba(180,80,30,0.25)");gs.addColorStop(1,"rgba(180,80,30,0)");
+      c2.fillStyle=gs;c2.beginPath();c2.arc(r*0.2,r*0.1,r*0.28,0,6.28);c2.fill();
+    }
+  }
+  if(pt.cloudSwirl){
+    for(var c=0;c<3;c++){
+      var cla=o.craterSeeds[c]*2.1;
+      var clx=Math.cos(cla)*r*0.25,cly=Math.sin(cla)*r*0.2;
+      var clg=c2.createRadialGradient(clx,cly,0,clx,cly,r*(0.22+c*0.06));
+      clg.addColorStop(0,"rgba(255,255,255,0.18)");
+      clg.addColorStop(1,"rgba(255,255,255,0)");
+      c2.fillStyle=clg;c2.beginPath();c2.arc(clx,cly,r*(0.22+c*0.06),0,6.28);c2.fill();
+    }
+  }
+  if(pt.alien){
+    for(var a=0;a<3;a++){
+      var ala=o.craterSeeds[a]*2.5;
+      var alx=Math.cos(ala)*r*0.3,aly=Math.sin(ala)*r*0.3;
+      var alg=c2.createRadialGradient(alx,aly,0,alx,aly,r*0.25);
+      alg.addColorStop(0,"rgba(100,255,200,0.22)");alg.addColorStop(1,"rgba(80,200,180,0)");
+      c2.fillStyle=alg;c2.beginPath();c2.arc(alx,aly,r*0.25,0,6.28);c2.fill();
+    }
+  }
+  if(pt.name==="lava"){
+    c2.save();c2.rotate(o.axialTilt||0);
+    for(var v=0;v<4;v++){
+      var va=v*1.57;
+      c2.strokeStyle="rgba(255,160,20,0.2)";c2.lineWidth=r*0.04;
+      c2.beginPath();c2.moveTo(Math.cos(va)*r*0.1,Math.sin(va)*r*0.1);
+      c2.lineTo(Math.cos(va+0.3)*r*0.7,Math.sin(va+0.3)*r*0.7);c2.stroke();
+    }
+    c2.restore();
+    var lg2=c2.createRadialGradient(0,0,0,0,0,r*0.6);
+    lg2.addColorStop(0,"rgba(255,200,50,0.15)");lg2.addColorStop(1,"rgba(255,100,20,0)");
+    c2.fillStyle=lg2;c2.beginPath();c2.arc(0,0,r*0.6,0,6.28);c2.fill();
+  }
+  if(pt.name==="earth"){
+    for(var e=0;e<3;e++){
+      var ela=o.craterSeeds[e]*2.2;
+      var elx=Math.cos(ela)*r*0.2,ely=Math.sin(ela)*r*0.18;
+      var elg=c2.createRadialGradient(elx,ely,0,elx,ely,r*(0.18+e*0.04));
+      elg.addColorStop(0,"rgba(60,140,50,0.45)");elg.addColorStop(1,"rgba(40,100,30,0)");
+      c2.fillStyle=elg;c2.beginPath();c2.arc(elx,ely,r*(0.18+e*0.04),0,6.28);c2.fill();
+    }
+  }
+  var ld=c2.createRadialGradient(0,0,r*0.5,0,0,r);
+  ld.addColorStop(0,"rgba(0,0,0,0)");
+  ld.addColorStop(0.6,"rgba(0,0,0,0.08)");
+  ld.addColorStop(1,"rgba(0,0,0,0.65)");
+  c2.fillStyle=ld;c2.beginPath();c2.arc(0,0,r,0,6.28);c2.fill();
+  o._sprite=cnv;
+  o._spriteHalf=S/(2*SS);
 }
 function drawOrb(o){
   ctx.globalAlpha=1; // always reset on entry
@@ -1747,8 +1877,8 @@ function drawOrb(o){
     ctx.restore();
   }
 
+  if(!o._sprite){bakePlanetSprite(o);}
   ctx.save();ctx.translate(o.x,o.y);
-  ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.clip();
 
   // ── BASE SPHERE GRADIENT — lit side bright, dark side very dark ──
   // Radial from sun-facing point to anti-sun point for directional lighting
@@ -1759,99 +1889,22 @@ function drawOrb(o){
   bg.addColorStop(1,"rgba("+~~(dark[0]*0.15)+","+~~(dark[1]*0.15)+","+~~(dark[2]*0.15)+",1.0)");
   ctx.fillStyle=bg;ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.fill();
 
-  // ── TYPE-SPECIFIC SURFACE DETAILS ──
-  if(pt.name==="rocky"||pt.name==="ice"){
-    // craters with shadow + highlight
-    for(var ci=0;ci<4;ci++){
-      var ca=o.craterSeeds[ci]+o.angle*1.0;
-      var cr=r*(0.08+ci*0.06);
-      var cx2=Math.cos(ca)*r*0.4,cy2=Math.sin(ca)*r*0.35;
-      ctx.fillStyle="rgba("+dark[0]+","+dark[1]+","+dark[2]+",0.35)";
-      ctx.beginPath();ctx.arc(cx2,cy2,cr,0,6.28);ctx.fill();
-      ctx.fillStyle="rgba("+hi[0]+","+hi[1]+","+hi[2]+",0.12)";
-      ctx.beginPath();ctx.arc(cx2-cr*0.25,cy2-cr*0.25,cr*0.45,0,6.28);ctx.fill();
-    }
-  }
+  // ── SURFACE DETAILS — cached sprite (craters/bands/clouds/limb), rotates with spin ──
+  ctx.save();
+  ctx.scale(rx/o.baseR,ry/o.baseR);
+  ctx.rotate(o.angle);
+  var _sph=o._spriteHalf;
+  ctx.drawImage(o._sprite,-_sph,-_sph,_sph*2,_sph*2);
+  ctx.restore();
 
-  if(pt.bands>0){
-    // horizontal atmospheric bands
-    ctx.save();ctx.rotate((o.axialTilt||0)+o.angle*0.9);
-    for(var b=0;b<pt.bands;b++){
-      var by2=(b/(pt.bands)-0.5)*r*1.6;
-      var bh=r*(0.13+Math.sin(o.angle*0.3+b)*0.04);
-      var bAlpha=0.18*li*(b%2===0?1:0.6);
-      ctx.fillStyle="rgba("+dark[0]+","+dark[1]+","+dark[2]+","+bAlpha+")";
-      ctx.fillRect(-rx,by2-bh/2,rx*2,bh);
-      ctx.fillStyle="rgba("+hi[0]+","+hi[1]+","+hi[2]+","+(bAlpha*0.4)+")";
-      ctx.fillRect(-rx,by2-bh*0.15,rx*2,bh*0.3);
-    }
-    ctx.restore();
-    // great spot for gas giants
-    if(pt.name==="gas"){
-      var gs=ctx.createRadialGradient(r*0.2,r*0.1,0,r*0.2,r*0.1,r*0.28);
-      gs.addColorStop(0,"rgba(180,80,30,0.25)");gs.addColorStop(1,"rgba(180,80,30,0)");
-      ctx.fillStyle=gs;ctx.beginPath();ctx.arc(r*0.2,r*0.1,r*0.28,0,6.28);ctx.fill();
-    }
-  }
-
-  if(pt.cloudSwirl){
-    // wispy cloud patches
-    for(var c=0;c<3;c++){
-      var cla=o.craterSeeds[c]*2.1+o.angle*1.1;
-      var clx=Math.cos(cla)*r*0.25,cly=Math.sin(cla)*r*0.2;
-      var clg=ctx.createRadialGradient(clx,cly,0,clx,cly,r*(0.22+c*0.06));
-      clg.addColorStop(0,"rgba(255,255,255,"+(0.18*li)+")");
-      clg.addColorStop(1,"rgba(255,255,255,0)");
-      ctx.fillStyle=clg;ctx.beginPath();ctx.arc(clx,cly,r*(0.22+c*0.06),0,6.28);ctx.fill();
-    }
-  }
-
-  if(pt.alien){
-    // glowing patches
-    for(var a=0;a<3;a++){
-      var ala=o.craterSeeds[a]*2.5+o.angle*1.05;
-      var alx=Math.cos(ala)*r*0.3,aly=Math.sin(ala)*r*0.3;
-      var alg=ctx.createRadialGradient(alx,aly,0,alx,aly,r*0.25);
-      alg.addColorStop(0,"rgba(100,255,200,0.22)");alg.addColorStop(1,"rgba(80,200,180,0)");
-      ctx.fillStyle=alg;ctx.beginPath();ctx.arc(alx,aly,r*0.25,0,6.28);ctx.fill();
-    }
-  }
-
-  if(pt.name==="lava"){
-    // glowing crack network
-    ctx.save();ctx.rotate((o.axialTilt||0)+o.angle*0.95);
-    for(var v=0;v<4;v++){
-      var va=v*1.57;var vg=ctx.createLinearGradient(
-        Math.cos(va)*r*0.1,Math.sin(va)*r*0.1,
-        Math.cos(va)*r*0.7,Math.sin(va)*r*0.7);
-      vg.addColorStop(0,"rgba(255,180,30,0.35)");vg.addColorStop(1,"rgba(255,80,20,0)");
-      ctx.strokeStyle="rgba(255,160,20,0.2)";ctx.lineWidth=r*0.04;
-      ctx.beginPath();ctx.moveTo(Math.cos(va)*r*0.1,Math.sin(va)*r*0.1);
-      ctx.lineTo(Math.cos(va+0.3)*r*0.7,Math.sin(va+0.3)*r*0.7);ctx.stroke();
-    }
-    ctx.restore();
-    // inner glow
-    var lg2=ctx.createRadialGradient(0,0,0,0,0,r*0.6);
-    lg2.addColorStop(0,"rgba(255,200,50,0.15)");lg2.addColorStop(1,"rgba(255,100,20,0)");
-    ctx.fillStyle=lg2;ctx.beginPath();ctx.arc(0,0,r*0.6,0,6.28);ctx.fill();
-  }
-
+  // ── POLAR ICE CAPS — kept live so they stay fixed at the pole (don't rotate) ──
   if(pt.iceCapWhite){
-    // polar ice caps top and bottom
+    ctx.save();
+    ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.clip();
     var icg=ctx.createRadialGradient(0,-r*0.72,0,0,-r*0.72,r*0.45);
     icg.addColorStop(0,"rgba(240,250,255,0.55)");icg.addColorStop(1,"rgba(220,240,255,0)");
     ctx.fillStyle=icg;ctx.beginPath();ctx.arc(0,-r*0.72,r*0.45,0,6.28);ctx.fill();
-  }
-
-  if(pt.name==="earth"){
-    // green landmass blobs
-    for(var e=0;e<3;e++){
-      var ela=o.craterSeeds[e]*2.2+o.angle*1.0;
-      var elx=Math.cos(ela)*r*0.2,ely=Math.sin(ela)*r*0.18;
-      var elg=ctx.createRadialGradient(elx,ely,0,elx,ely,r*(0.18+e*0.04));
-      elg.addColorStop(0,"rgba(60,140,50,0.45)");elg.addColorStop(1,"rgba(40,100,30,0)");
-      ctx.fillStyle=elg;ctx.beginPath();ctx.arc(elx,ely,r*(0.18+e*0.04),0,6.28);ctx.fill();
-    }
+    ctx.restore();
   }
 
   // ── SPECULAR HIGHLIGHT ──
@@ -1862,21 +1915,13 @@ function drawOrb(o){
   ctx.fillStyle=hlg;ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.fill();
 
   // ── TERMINATOR (dark side shadow) ──
-  // terminator — strong dark side, sun is the only light source
-  // terminator — linear gradient cutting planet roughly in half
-  // from sun-facing edge (bright) to anti-sun edge (near-black)
+  // linear gradient from sun-facing edge (clear) to anti-sun edge (dark)
   var sh=ctx.createLinearGradient(snx*r,sny*r,-snx*r,-sny*r);
-  sh.addColorStop(0,"rgba(0,0,0,0)");      // lit side — transparent
-  sh.addColorStop(0.48,"rgba(0,0,0,0)");   // stays clear until midpoint
-  sh.addColorStop(0.56,"rgba(0,0,0,0.25)"); // soft terminator
-  sh.addColorStop(1,"rgba(0,0,0,0.38)");   // dark side — 35%
+  sh.addColorStop(0,"rgba(0,0,0,0)");
+  sh.addColorStop(0.48,"rgba(0,0,0,0)");
+  sh.addColorStop(0.56,"rgba(0,0,0,0.25)");
+  sh.addColorStop(1,"rgba(0,0,0,0.38)");
   ctx.fillStyle=sh;ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.fill();
-  // limb darkening around entire edge
-  var ld=ctx.createRadialGradient(0,0,r*0.5,0,0,r);
-  ld.addColorStop(0,"rgba(0,0,0,0)");
-  ld.addColorStop(0.6,"rgba(0,0,0,0.08)");
-  ld.addColorStop(1,"rgba(0,0,0,0.65)");
-  ctx.fillStyle=ld;ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,6.28);ctx.fill();
 
   ctx.restore();
 
@@ -2189,18 +2234,25 @@ function circularOrbCount(){
 function updateScore(dt){
   if(chillMode)return;
   var total=liveOrbCount();
-  var stable=stableOrbCount();
   // need at least 3 total orbs in flight to score
   if(total<3){scoreOrbit=0;return;}
-  // speed based on total orbs, points based on stable orbs
+  // speed based on total orbs, points counted per-orb at each tick
   var period=orbitPeriod(total);
   scoreOrbit+=dt/period;
   if(scoreOrbit>=1){
     scoreOrbit-=1;
-    var circ=circularOrbCount();
-    var mult=circ>0?circ*10:1;
-    var pts=Math.max(1,stable)*mult;
-    score+=pts;scorePop=pts;scorePopMult=mult;
+    // Per-orb scoring: each blue/stable orbit earns 1 pt per tick, each
+    // purple/circular orbit earns 10. Blue orbits no longer get multiplied
+    // by the circular bonus — only perfect circles pay x10.
+    var circ=0,bluePts=0;
+    for(var i=0;i<orbs.length;i++){
+      var o=orbs[i];
+      if(o.dead||o.suctioning)continue;
+      if(o.isCircular){circ++;}
+      else if(o.instability<0.40){bluePts++;}
+    }
+    var pts=Math.max(1,bluePts+circ*10);
+    score+=pts;scorePop=pts;scorePopMult=circ>0?10:1;
   }
 }
 
@@ -2222,7 +2274,7 @@ function drawScore(t){
     ctx.fillText("🌊  chill mode",16,22+_safeTop);ctx.restore();return;
   }
   var n=liveOrbCount();
-  var ns=stableOrbCount(); // stable (blue/green) orbs
+  var ns=circularOrbCount(); // purple/perfect-circle orbs — only these pay x10
   var isNeg=score<0;
   var isWaiting=(n<3);
   var period=orbitPeriod(n);
@@ -2307,13 +2359,13 @@ function drawScore(t){
     var countW=ctx.measureText(countLabel).width;
     ctx.fillText(countLabel,multX,barMid);
 
-    // Stable orbit count shown as ×N multiplier — purple, only when > 0
+    // Perfect-circle (purple) orbit count shown as ×N — only circular orbits multiply
     if(ns>0){
       var _sp=0.7+Math.sin(t*0.003)*0.3;
       ctx.font="bold 11px system-ui,sans-serif";
       ctx.fillStyle="rgba(200,80,255,"+_sp+")";
       ctx.shadowColor="rgba(200,80,255,0.5)";ctx.shadowBlur=5;
-      ctx.fillText("\xd7"+ns,multX+countW+5,barMid);
+      ctx.fillText("\xd7"+(ns*10),multX+countW+5,barMid);
       ctx.shadowBlur=0;ctx.shadowColor="transparent";
     }
   }
@@ -2831,7 +2883,9 @@ function drawLauncherIdleHint(){
 }
 
 var lastT=0,time=0,sunPulsed=false,paused=true;
-function frame(now){requestAnimationFrame(frame);if(paused){lastT=0;return;}if(lastT===0){lastT=now;return;}var dt=Math.min(now-lastT,40);lastT=now;time+=dt;updateBlackHole(dt);
+var _FRAME_MIN=22;
+var _lastRender=0;
+function frame(now){requestAnimationFrame(frame);if(paused){lastT=0;return;}if(_lastRender&&now-_lastRender<_FRAME_MIN){return;}_lastRender=now;if(lastT===0){lastT=now;return;}var dt=Math.min(now-lastT,120);lastT=now;time+=dt;updateBlackHole(dt);
 // decay trail point ages
 for(var _ti=well.trail.length-1;_ti>=0;_ti--){well.trail[_ti].age+=dt/800;if(well.trail[_ti].age>=1)well.trail.splice(_ti,1);}
 // well depth — builds while held, decays fast on release
@@ -2868,7 +2922,7 @@ ctx.save();
 ctx.translate(W/2-~~camX+scrShake.x,H/2-~~camY+scrShake.y);
 ctx.scale(zoom,zoom);
 ctx.translate(-W/2,-H/2);
-stepW();drawGrid(time);
+if(_frameN%2===0){stepW();}drawGrid(time);
 var _bndFx=Math.abs(camX)/CAM_MAX_X,_bndFy=Math.abs(camY)/CAM_MAX_Y;
 var _bndPan=Math.max(0,Math.max(_bndFx,_bndFy)-0.20)/0.80;
 var _bndZoom=Math.max(0,(0.90-zoom)/0.35);
@@ -2957,6 +3011,7 @@ window.clearScores=clearScores;
 window.switchBoard=switchBoard;
 window.toggleChill=toggleChill;
 window.toggleFullscreen=toggleFullscreen;
+
 })();
 </script>
 </body>

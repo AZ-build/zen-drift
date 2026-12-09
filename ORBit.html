@@ -3015,5 +3015,6 @@ window.toggleFullscreen=toggleFullscreen;
 })();
 </script>
 <script src="https://az-build.github.io/playground/back.js" defer></script>
+<script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
 </body>
 </html>
